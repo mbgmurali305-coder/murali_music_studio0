@@ -1,1 +1,326 @@
 
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090611">
+<title>MURALI MUSIC STUDIO V2</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090611;color:white;font-family:Arial;padding:15px}
+header{text-align:center;padding:20px;color:#d7b4ff;font-size:25px;font-weight:900;letter-spacing:2px}
+.sub{font-size:10px;color:#b49acb;letter-spacing:3px;margin-top:7px}
+.card{background:#171222;border:1px solid #49316c;border-radius:15px;padding:15px;margin:14px auto;max-width:750px}
+h2{font-size:16px;color:#d6adff}
+button{background:#302044;color:white;border:1px solid #76539b;padding:11px;border-radius:9px;font-weight:bold}
+button:active{background:#a46bd5}
+.primary{background:#a65be0}
+.keys{display:flex;gap:4px;overflow:auto;height:125px}
+.key{min-width:48px;background:#eee;color:#111;display:flex;align-items:end;justify-content:center}
+.pads{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.pad{min-height:60px}
+.steps{display:grid;grid-template-columns:repeat(16,1fr);gap:4px;margin:12px 0}
+.step{padding:0;aspect-ratio:1;background:#292039;border:1px solid #594477}
+.step.on{background:#b36af0}
+.step.playing{outline:2px solid white}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input{accent-color:#bd79f5}
+.status{color:#c99aff;font-size:12px;margin-top:12px}
+label{font-size:12px;color:#c9b8dc}
+.track{margin:12px 0}
+</style>
+</head>
+<body>
+
+<header>MURALI MUSIC STUDIO
+<div class="sub">MURALI ORIGINALS • VERSION 2.0</div>
+</header>
+
+<section class="card">
+<h2>🎹 PROFESSIONAL PIANO</h2>
+<div class="keys" id="keys"></div>
+<br>
+<label>Master Volume</label>
+<input type="range" id="volume" min="0" max="1" step=".01" value=".35" style="width:100%">
+</section>
+
+<section class="card">
+<h2>🥁 BEAT SEQUENCER</h2>
+<div class="row">
+<label>BPM</label>
+<input id="bpm" type="number" min="50" max="200" value="110" style="width:65px">
+<button class="primary" id="play">▶ PLAY</button>
+<button id="pause">■ STOP</button>
+</div>
+<div id="tracks"></div>
+<div class="status" id="beatStatus">Ready to create beats.</div>
+</section>
+
+<section class="card">
+<h2>🎧 SOUND PADS</h2>
+<div class="pads">
+<button class="pad" data-s="kick">KICK</button>
+<button class="pad" data-s="snare">SNARE</button>
+<button class="pad" data-s="hat">HI-HAT</button>
+<button class="pad" data-s="boom">BOOM</button>
+<button class="pad" data-s="bell">MYSTERY</button>
+<button class="pad" data-s="horror">HORROR</button>
+<button class="pad" data-s="love">LOVE</button>
+<button class="pad" data-s="rise">RISER</button>
+</div>
+</section>
+
+<section class="card">
+<h2>🎙️ RECORDING STUDIO</h2>
+<div class="row">
+<button class="primary" id="record">● RECORD</button>
+<button id="stopRecord">■ STOP</button>
+</div>
+<audio id="audio" controls hidden style="width:100%;margin-top:12px"></audio>
+<a id="download" hidden style="color:#d5a3ff">Download recording</a>
+</section>
+
+<section class="card">
+<h2>💾 PROJECT MANAGER</h2>
+<div class="row">
+<button class="primary" id="save">SAVE PROJECT</button>
+<button id="load">LOAD PROJECT</button>
+<input type="file" id="file" accept=".json" hidden>
+</div>
+<div class="status" id="projectStatus">Your music project is ready.</div>
+</section>
+
+<script>
+let ac,gain,dest,rec,chunks=[];
+let timer=null,step=0;
+
+let patterns={
+Kick:Array(16).fill(false),
+Snare:Array(16).fill(false),
+Hat:Array(16).fill(false)
+};
+
+patterns.Kick[0]=true;
+patterns.Kick[8]=true;
+patterns.Snare[4]=true;
+patterns.Snare[12]=true;
+for(let i=0;i<16;i+=2)patterns.Hat[i]=true;
+
+function init(){
+ if(!ac){
+  ac=new(window.AudioContext||window.webkitAudioContext)();
+  gain=ac.createGain();
+  gain.gain.value=+document.querySelector('#volume').value;
+  gain.connect(ac.destination);
+  dest=ac.createMediaStreamDestination();
+  gain.connect(dest);
+ }
+ if(ac.state==='suspended')ac.resume();
+}
+
+document.querySelector('#volume').oninput=e=>{
+ init();gain.gain.value=+e.target.value;
+};
+
+function note(f,d=.4,type='sine',v=.22){
+ init();
+ let o=ac.createOscillator(),g=ac.createGain();
+ o.type=type;o.frequency.value=f;
+ g.gain.setValueAtTime(.001,ac.currentTime);
+ g.gain.exponentialRampToValueAtTime(v,ac.currentTime+.02);
+ g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);
+ o.connect(g);g.connect(gain);
+ o.start();o.stop(ac.currentTime+d+.03);
+}
+
+function noise(d=.12,v=.2){
+ init();
+ let b=ac.createBuffer(1,ac.sampleRate*d,ac.sampleRate);
+ let a=b.getChannelData(0);
+ for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;
+ let s=ac.createBufferSource(),g=ac.createGain();
+ s.buffer=b;
+ g.gain.setValueAtTime(v,ac.currentTime);
+ g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);
+ s.connect(g);g.connect(gain);s.start();
+}
+
+let notes=[
+['C4',262],['D4',294],['E4',330],
+['F4',349],['G4',392],['A4',440],
+['B4',494],['C5',523],['D5',587],
+['E5',659],['F5',698],['G5',784]
+];
+
+notes.forEach(([n,f])=>{
+ let b=document.createElement('button');
+ b.className='key';b.textContent=n;
+ b.onpointerdown=e=>{e.preventDefault();note(f)};
+ document.querySelector('#keys').append(b);
+});
+
+function pad(s){
+ if(s==='kick')note(85,.3,'sine',.6);
+ if(s==='snare'){noise(.18,.4);note(180,.1,'triangle',.1)}
+ if(s==='hat')noise(.06,.16);
+ if(s==='boom'){note(55,.8,'sawtooth',.35);noise(.3,.15)}
+ if(s==='bell')note(660,.8);
+ if(s==='horror'){note(55,1.8,'sawtooth',.15);note(58,1.8)}
+ if(s==='love'){
+  note(523,.7);
+  setTimeout(()=>note(659,.7),130);
+  setTimeout(()=>note(784,.8),260);
+ }
+ if(s==='rise'){
+  init();
+  let o=ac.createOscillator(),g=ac.createGain();
+  o.type='sawtooth';
+  o.frequency.setValueAtTime(100,ac.currentTime);
+  o.frequency.exponentialRampToValueAtTime(900,ac.currentTime+1);
+  g.gain.setValueAtTime(.001,ac.currentTime);
+  g.gain.linearRampToValueAtTime(.15,ac.currentTime+.8);
+  g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+1.1);
+  o.connect(g);g.connect(gain);
+  o.start();o.stop(ac.currentTime+1.2);
+ }
+}
+
+document.querySelectorAll('.pad').forEach(b=>{
+ b.onclick=()=>pad(b.dataset.s);
+});
+
+let tracks=document.querySelector('#tracks');
+
+Object.keys(patterns).forEach(name=>{
+ let box=document.createElement('div');
+ box.className='track';
+ let title=document.createElement('label');
+ title.textContent=name;
+ let grid=document.createElement('div');
+ grid.className='steps';
+
+ patterns[name].forEach((v,i)=>{
+  let b=document.createElement('button');
+  b.className='step'+(v?' on':'');
+  b.onclick=()=>{
+   patterns[name][i]=!patterns[name][i];
+   b.classList.toggle('on');
+  };
+  grid.append(b);
+ });
+ box.append(title,grid);
+ tracks.append(box);
+});
+
+function playStep(){
+ init();
+ document.querySelectorAll('.step').forEach(b=>b.classList.remove('playing'));
+ let bpm=Math.max(50,Math.min(200,+document.querySelector('#bpm').value||110));
+
+ Object.keys(patterns).forEach((name,t)=>{
+  if(patterns[name][step]){
+   if(name==='Kick')pad('kick');
+   if(name==='Snare')pad('snare');
+   if(name==='Hat')pad('hat');
+  }
+  let grid=tracks.children[t].querySelectorAll('.step');
+  grid[step].classList.add('playing');
+ });
+ step=(step+1)%16;
+ document.querySelector('#beatStatus').textContent='Playing step '+(step||16);
+}
+
+function start(){
+ if(timer)return;
+ init();
+ let bpm=Math.max(50,Math.min(200,+document.querySelector('#bpm').value||110));
+ playStep();
+ timer=setInterval(playStep,60000/bpm/4);
+}
+
+function stop(){
+ clearInterval(timer);
+ timer=null;
+ step=0;
+ document.querySelectorAll('.step').forEach(b=>b.classList.remove('playing'));
+ document.querySelector('#beatStatus').textContent='Stopped.';
+}
+
+document.querySelector('#play').onclick=start;
+document.querySelector('#pause').onclick=stop;
+
+document.querySelector('#record').onclick=()=>{
+ init();
+ if(!window.MediaRecorder){
+  alert('Recording not supported in this browser.');
+  return;
+ }
+ chunks=[];
+ try{
+  rec=new MediaRecorder(dest.stream);
+  rec.ondataavailable=e=>{
+   if(e.data.size)chunks.push(e.data);
+  };
+  rec.onstop=()=>{
+   let blob=new Blob(chunks,{type:rec.mimeType});
+   let url=URL.createObjectURL(blob);
+   let a=document.querySelector('#audio');
+   a.src=url;
+   a.hidden=false;
+   let dl=document.querySelector('#download');
+   dl.href=url;
+   dl.download='Murali-Studio-V2.webm';
+   dl.hidden=false;
+   dl.textContent='Download recording';
+  };
+  rec.start();
+ }catch(e){alert(e.message)}
+};
+
+document.querySelector('#stopRecord').onclick=()=>{
+ if(rec&&rec.state!=='inactive')rec.stop();
+};
+
+document.querySelector('#save').onclick=()=>{
+ let data=JSON.stringify({
+  patterns,
+  bpm:document.querySelector('#bpm').value
+ });
+ let blob=new Blob([data],{type:'application/json'});
+ let url=URL.createObjectURL(blob);
+ let a=document.createElement('a');
+ a.href=url;
+ a.download='Murali-Project.json';
+ a.click();
+ URL.revokeObjectURL(url);
+ document.querySelector('#projectStatus').textContent='Project downloaded.';
+};
+
+document.querySelector('#load').onclick=()=>{
+ document.querySelector('#file').click();
+};
+
+document.querySelector('#file').onchange=async e=>{
+ try{
+  let data=JSON.parse(await e.target.files[0].text());
+  Object.keys(patterns).forEach(name=>{
+   if(Array.isArray(data.patterns[name]))
+    patterns[name]=data.patterns[name].slice(0,16);
+  });
+  document.querySelector('#bpm').value=data.bpm||110;
+
+  document.querySelectorAll('.track').forEach((box,t)=>{
+   box.querySelectorAll('.step').forEach((b,i)=>{
+    b.classList.toggle('on',patterns[Object.keys(patterns)[t]][i]);
+   });
+  });
+  document.querySelector('#projectStatus').textContent='Project loaded!';
+ }catch(e){
+  alert('Invalid project file.');
+ }
+};
+</script>
+</body>
+</html>
